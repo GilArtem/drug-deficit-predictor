@@ -2,8 +2,8 @@
 app/core/model_loader.py — загрузка ML-модели.
 
 Содержит:
-- get_model():           синглтон XGBClassifier (загружается один раз)
-- get_metadata():        metadata_v2.json (кэш)
+- get_model():           синглтон RandomForestClassifier (загружается один раз)
+- get_metadata():        metadata_v1.json (кэш)
 - predict_proba(features): удобная обёртка над model.predict_proba
 - check_model_health():  для /api/health
 
@@ -13,24 +13,21 @@ app/core/model_loader.py — загрузка ML-модели.
 Контракт с моделью:
 - n_features_in_ == 75 (после вычета PROXIES)
 - classes_ == [0, 1, 2] (0=низкий, 1=средний, 2=высокий)
-- target = deficit_risk (см. metadata_v2.json)
+- target = deficit_risk (см. metadata_v1.json)
 """
 
 from __future__ import annotations
-
 import json
 import logging
 from typing import Any, Optional
-
 import joblib
 import numpy as np
 import pandas as pd
-
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-# Контракт с моделью (см. metadata_v2.json['features'] минус PROXIES)
+# Контракт с моделью 
 PROXIES = ["current_stock_days", "stock_to_sales_ratio"]
 EXPECTED_N_FEATURES_HONEST = 75
 EXPECTED_CLASSES = [0, 1, 2]
@@ -43,7 +40,7 @@ CLASS_LABELS = {0: "Низкий", 1: "Средний", 2: "Высокий"}
 # СИНГЛТОНЫ
 # ============================================================
 
-_model: Any = None            # xgboost.XGBClassifier (или Booster)
+_model: Any = None           
 _metadata: Optional[dict] = None
 
 
@@ -97,7 +94,7 @@ def get_model():
 
 
 def get_metadata() -> dict:
-    """Возвращает metadata_v2.json (кэш)."""
+    """Возвращает metadata_v1.json (кэш)."""
     global _metadata
     if _metadata is not None:
         return _metadata
@@ -148,14 +145,12 @@ def check_model_health() -> dict:
     """
     Проверка «модель загружена и предсказывает» для /api/health.
 
-    ⚠️ XGBoost обучен на DataFrame с ИМЕНАМИ колонок —
-       predict требует те же имена (иначе feature_names mismatch).
-    Поэтому dummy создаётся с колонками из metadata['features'] минус PROXIES.
+    RandomForest обучен на DataFrame с ИМЕНАМИ колонок — predict требует те же имена (иначе feature_names mismatch).
 
     Возвращает:
         {
             "status": "ok" | "error",
-            "model_type": "XGBClassifier",
+            "model_type": "RandomForest",
             "n_features": 75,
             "classes": [0, 1, 2],
             "error": None | "..."

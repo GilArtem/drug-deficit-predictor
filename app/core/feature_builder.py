@@ -137,12 +137,15 @@ class FeatureBuilder:
     # ========================================================
 
     def build_features(self, smnn_code: str) -> Optional[pd.DataFrame]:
-        df_static = self._load_static(smnn_code)
+        # 1. Распаковываем кортеж (DataFrame + dict с precalculated)
+        df_static, precalculated = self._load_static(smnn_code)
         if df_static.empty:
             return None
 
-        static_features = self._compute_static_features(df_static)
+        # 2. Передаем precalculated в метод расчета
+        static_features = self._compute_static_features(df_static, precalculated)
 
+        # 3. Динамика
         df_sales, df_stock = self._load_dynamic(smnn_code)
         dynamic_available = (not df_sales.empty) and (not df_stock.empty)
 
@@ -151,6 +154,7 @@ class FeatureBuilder:
         else:
             dynamic_features = self.dynamic_medians.copy()
 
+        # 4. Сборка и OneHot
         all_features = {**static_features, **dynamic_features}
         result = self._apply_onehot(all_features)
         result.attrs['dynamic_available'] = dynamic_available
@@ -160,9 +164,58 @@ class FeatureBuilder:
     # ЗАГРУЗКА СТАТИКИ
     # ========================================================
 
-    def _load_static(self, smnn_code: str) -> pd.DataFrame:
-        """Загружает все актуальные drug_products для одного СМНН."""
-        query = text("""
+    # def _load_static(self, smnn_code: str) -> pd.DataFrame:
+    #     """Загружает все актуальные drug_products для одного СМНН."""
+    #     query = text("""
+    #         SELECT
+    #             dp.id_original,
+    #             dp.name_trade,
+    #             dp.standard_inn,
+    #             dp.standard_form,
+    #             dp.standard_doze,
+    #             dp.name_producer,
+    #             dp.country,
+    #             dp.number_registration,
+    #             dp.date_registration,
+    #             dp.okei_code,
+    #             dp.code_atc,
+    #             dp.essential_medicines,
+    #             dp.narcotic_psychotropic
+    #         FROM raw_data.drug_products dp
+    #         WHERE dp.smnn_code = :smnn_code
+    #           AND dp.actual = TRUE
+    #     """)
+    #     with self.engine.connect() as conn:
+    #         df = pd.read_sql(query, conn, params={'smnn_code': smnn_code})
+    #     return df
+
+    def _load_static(self, smnn_code: str) -> tuple[pd.DataFrame, Optional[dict]]:
+        """
+        Загружает сырые данные И предварительно рассчитанные признаки из features_layer.
+        Возвращает кортеж: (DataFrame с сырыми строками, dict с pre-calculated фичами или None).
+        """
+        # 1. Молниеносный запрос к Feature Store (1 строка, 1 индекс)
+        query_fs = text("""
+            SELECT 
+                products_count, 
+                producers_count, 
+                countries_count, 
+                is_essential, 
+                is_narcotic, 
+                has_atc_substitutes, 
+                avg_age
+            FROM features_layer.drug_features_historical
+            WHERE smnn_code = :smnn_code
+        """)
+        
+        with self.engine.connect() as conn:
+            fs_row = conn.execute(query_fs, {'smnn_code': smnn_code}).mappings().first()
+            
+        precalculated_features = dict(fs_row) if fs_row else None
+
+        # 2. Загружаем сырые данные только для расчета категориальных мод 
+        # (atc_group_mode, country_group_mode, primary_unit_name и т.д.)
+        query_raw = text("""
             SELECT
                 dp.id_original,
                 dp.name_trade,
@@ -182,78 +235,208 @@ class FeatureBuilder:
               AND dp.actual = TRUE
         """)
         with self.engine.connect() as conn:
-            df = pd.read_sql(query, conn, params={'smnn_code': smnn_code})
-        return df
+            df = pd.read_sql(query_raw, conn, params={'smnn_code': smnn_code})
+            
+        return df, precalculated_features
 
     # ========================================================
     # РАСЧЁТ СТАТИЧЕСКИХ ПРИЗНАКОВ
     # ========================================================
 
-    def _compute_static_features(self, df: pd.DataFrame) -> dict:
-        """ Расчёт 30 статических признаков"""
+    # def _compute_static_features(self, df: pd.DataFrame) -> dict:
+    #     """ Расчёт 30 статических признаков"""
+    #     n = len(df)
+
+    #     # --- НОРМАЛИЗАЦИЯ ПРОИЗВОДИТЕЛЯ (как в ноутбуке!) ---
+    #     producer_norm = df['name_producer'].map(self.producer_canon)
+    #     # Если что-то не нашлось — оставляем оригинал (fallback)
+    #     producer_norm = producer_norm.fillna(df['name_producer'])
+
+    #     # --- Счётчики ---
+    #     products_count = n
+    #     producers_count = producer_norm.nunique()      # ← по НОРМАЛИЗОВАННОМУ!
+    #     trade_count = df['name_trade'].nunique()
+    #     form_count = df['standard_form'].nunique()
+    #     doze_count = df['standard_doze'].nunique()
+    #     reg_num_count = df['number_registration'].nunique()
+    #     # countries_count = df['country'].nunique()
+    #     countries_count = df['country'].map(self.country_groups).nunique()   # ← СТАЛО (группы стран)
+
+    #     # --- ATC ---
+    #     atc_raw = df['code_atc']
+    #     atc_first = atc_raw.apply(extract_first_valid_atc)
+    #     atc_level4_series = atc_first.apply(normalize_atc_level4)
+    #     atc_clean = atc_level4_series.fillna('Unknown')       # → 5 символов или 'Unknown'
+
+    #     # ВАЖНО: 'Unknown' (7 символов) → str[:5] → 'Unkno'
+    #     atc_level4_clean = atc_clean.str[:5]                  # → 5 символов или 'Unkno'
+
+    #     # --- Категориальные (моды) ---
+    #     atc_group_mode = safe_mode(atc_level4_clean.str[:1]) or 'U'  # первая буква (U для Unknown)
+    #     atc_level4_mode = safe_mode(atc_level4_clean) or 'Unkno'     # 5 символов
+
+    #     # country_group_mode — по country_group (как в ноутбуке!)
+    #     country_group_series = df['country'].map(self.country_groups)
+    #     country_group_mode = safe_mode(country_group_series) or 'Other'
+
+    #     # has_russian_producer — по is_russian (как в ноутбуке!)
+    #     is_russian_series = df['country'].map(
+    #         lambda c: self.country_groups.get(c) == 'Russia'
+    #     )
+    #     has_russian_producer = int(is_russian_series.any())
+
+    #     # primary_unit_type / name — из unit_canon
+    #     okei_mode = safe_mode(df['okei_code'])
+    #     primary_unit_type, primary_unit_name = self.unit_canon.get(
+    #         int(okei_mode) if okei_mode is not None else -1,
+    #         ('count', 'шт.')
+    #     )
+
+    #     # --- Флаги ---
+    #     has_combined_atc = int(atc_raw.fillna('').str.contains(';').any())
+    #     is_essential = int(df['essential_medicines'].astype(bool).any())
+    #     is_narcotic = int(df['narcotic_psychotropic'].astype(bool).any())
+
+    #     # --- Даты ---
+    #     dates = pd.to_datetime(df['date_registration'], errors='coerce')
+    #     if dates.notna().any():
+    #         today = pd.Timestamp.today()
+    #         ages = (today - dates).dt.days / 365.25
+    #         ages = ages.dropna()
+    #         avg_age = float(ages.mean()) if len(ages) else 0.0
+    #         min_age = float(ages.min()) if len(ages) else 0.0
+    #         max_age = float(ages.max()) if len(ages) else 0.0
+    #     else:
+    #         avg_age = min_age = max_age = 0.0
+
+    #     # --- Производные ---
+    #     log_products_count = float(np.log1p(products_count))
+    #     log_reg_num_count = float(np.log1p(reg_num_count))
+    #     log_trade_count = float(np.log1p(trade_count))
+    #     log_producers_count = float(np.log1p(producers_count))
+
+    #     products_per_producer = products_count / max(producers_count, 1)
+    #     log_products_per_producer = float(np.log1p(products_per_producer))
+    #     reg_num_per_producer = reg_num_count / max(producers_count, 1)
+    #     trade_per_producer = trade_count / max(producers_count, 1)
+
+    #     # --- ATC-признаки (замена interchange_members) ---
+    #     atc_is_unknown = int(atc_level4_mode == 'Unkno')
+    #     total_in_group = self.atc_level4_counts.get(atc_level4_mode, 0)
+    #     atc_substitutes_count = max(total_in_group - 1, 0)
+    #     # Для Unknown — 0 (как в ноутбуке)
+    #     if atc_is_unknown:
+    #         atc_substitutes_count = 0
+    #     has_atc_substitutes = int(atc_substitutes_count > 0)
+    #     log_atc_substitutes_count = float(np.log1p(atc_substitutes_count))
+
+    #     log_klp_code_count = log_products_count
+
+    #     return {
+    #         'products_count': products_count,
+    #         'producers_count': producers_count,
+    #         'trade_count': trade_count,
+    #         'form_count': form_count,
+    #         'doze_count': doze_count,
+    #         'reg_num_count': reg_num_count,
+    #         'countries_count': countries_count,
+    #         'has_combined_atc': has_combined_atc,
+    #         'is_essential': is_essential,
+    #         'is_narcotic': is_narcotic,
+    #         'has_russian_producer': has_russian_producer,
+    #         'atc_group_mode': atc_group_mode,
+    #         'country_group_mode': country_group_mode,
+    #         'primary_unit_type': primary_unit_type,
+    #         'primary_unit_name': primary_unit_name,
+    #         'avg_age': avg_age,
+    #         'min_age': min_age,
+    #         'max_age': max_age,
+    #         'log_products_count': log_products_count,
+    #         'log_klp_code_count': log_klp_code_count,
+    #         'log_reg_num_count': log_reg_num_count,   
+    #         'log_trade_count': log_trade_count,
+    #         'log_producers_count': log_producers_count,
+    #         'products_per_producer': products_per_producer,
+    #         'log_products_per_producer': log_products_per_producer,
+    #         'reg_num_per_producer': reg_num_per_producer,
+    #         'trade_per_producer': trade_per_producer,
+    #         'atc_is_unknown': atc_is_unknown,
+    #         'atc_substitutes_count': atc_substitutes_count,
+    #         'has_atc_substitutes': has_atc_substitutes,
+    #         'log_atc_substitutes_count': log_atc_substitutes_count,
+    #     }
+
+    def _compute_static_features(self, df: pd.DataFrame, precalculated: Optional[dict] = None) -> dict:
+        """Расчёт статических признаков. Использует precalculated из Feature Store, если доступен."""
         n = len(df)
 
-        # --- НОРМАЛИЗАЦИЯ ПРОИЗВОДИТЕЛЯ (как в ноутбуке!) ---
+        # --- НОРМАЛИЗАЦИЯ ПРОИЗВОДИТЕЛЯ ---
         producer_norm = df['name_producer'].map(self.producer_canon)
-        # Если что-то не нашлось — оставляем оригинал (fallback)
         producer_norm = producer_norm.fillna(df['name_producer'])
 
-        # --- Счётчики ---
-        products_count = n
-        producers_count = producer_norm.nunique()      # ← по НОРМАЛИЗОВАННОМУ!
-        trade_count = df['name_trade'].nunique()
-        form_count = df['standard_form'].nunique()
-        doze_count = df['standard_doze'].nunique()
-        reg_num_count = df['number_registration'].nunique()
-        # countries_count = df['country'].nunique()
-        countries_count = df['country'].map(self.country_groups).nunique()   # ← СТАЛО (группы стран)
+        # --- Счётчики: берем из Feature Store или считаем fallback-ом ---
+        if precalculated:
+            products_count = int(precalculated['products_count'])
+            producers_count = int(precalculated['producers_count'])
+            countries_count = int(precalculated['countries_count'])
+            is_essential = int(precalculated['is_essential'])
+            is_narcotic = int(precalculated['is_narcotic'])
+            avg_age = float(precalculated['avg_age'])
+        else:
+            # Fallback, если по какой-то причине данных в FS нет
+            products_count = n
+            producers_count = producer_norm.nunique()
+            countries_count = df['country'].map(self.country_groups).nunique()
+            is_essential = int(df['essential_medicines'].astype(bool).any())
+            is_narcotic = int(df['narcotic_psychotropic'].astype(bool).any())
+            dates = pd.to_datetime(df['date_registration'], errors='coerce')
+            if dates.notna().any():
+                today = pd.Timestamp.today()
+                ages = (today - dates).dt.days / 365.25
+                avg_age = float(ages.dropna().mean()) if len(ages.dropna()) else 0.0
+            else:
+                avg_age = 0.0
 
-        # --- ATC ---
+        # --- Остальные счётчики (их нет в FS, считаем на лету, они легкие) ---
+        trade_count = int(df['name_trade'].nunique())
+        form_count = int(df['standard_form'].nunique())
+        doze_count = int(df['standard_doze'].nunique()) 
+        reg_num_count = int(df['number_registration'].nunique())
+
+        # --- ATC и Категориальные (моды) ---
         atc_raw = df['code_atc']
         atc_first = atc_raw.apply(extract_first_valid_atc)
         atc_level4_series = atc_first.apply(normalize_atc_level4)
-        atc_clean = atc_level4_series.fillna('Unknown')       # → 5 символов или 'Unknown'
+        atc_clean = atc_level4_series.fillna('Unknown')
+        atc_level4_clean = atc_clean.str[:5]
 
-        # ВАЖНО: 'Unknown' (7 символов) → str[:5] → 'Unkno'
-        atc_level4_clean = atc_clean.str[:5]                  # → 5 символов или 'Unkno'
+        atc_group_mode = safe_mode(atc_level4_clean.str[:1]) or 'U'
+        atc_level4_mode = safe_mode(atc_level4_clean) or 'Unkno'
 
-        # --- Категориальные (моды) ---
-        atc_group_mode = safe_mode(atc_level4_clean.str[:1]) or 'U'  # первая буква (U для Unknown)
-        atc_level4_mode = safe_mode(atc_level4_clean) or 'Unkno'     # 5 символов
-
-        # country_group_mode — по country_group (как в ноутбуке!)
         country_group_series = df['country'].map(self.country_groups)
         country_group_mode = safe_mode(country_group_series) or 'Other'
 
-        # has_russian_producer — по is_russian (как в ноутбуке!)
-        is_russian_series = df['country'].map(
-            lambda c: self.country_groups.get(c) == 'Russia'
-        )
-        has_russian_producer = int(is_russian_series.any())
-
-        # primary_unit_type / name — из unit_canon
         okei_mode = safe_mode(df['okei_code'])
         primary_unit_type, primary_unit_name = self.unit_canon.get(
             int(okei_mode) if okei_mode is not None else -1,
             ('count', 'шт.')
         )
 
-        # --- Флаги ---
         has_combined_atc = int(atc_raw.fillna('').str.contains(';').any())
-        is_essential = int(df['essential_medicines'].astype(bool).any())
-        is_narcotic = int(df['narcotic_psychotropic'].astype(bool).any())
+        
+        # has_atc_substitutes берем из FS или считаем
+        has_atc_substitutes = int(precalculated['has_atc_substitutes']) if precalculated else int(atc_level4_mode != 'Unkno')
 
-        # --- Даты ---
+        # --- Даты (min/max age считаем на лету, они легкие) ---
         dates = pd.to_datetime(df['date_registration'], errors='coerce')
         if dates.notna().any():
             today = pd.Timestamp.today()
             ages = (today - dates).dt.days / 365.25
             ages = ages.dropna()
-            avg_age = float(ages.mean()) if len(ages) else 0.0
             min_age = float(ages.min()) if len(ages) else 0.0
             max_age = float(ages.max()) if len(ages) else 0.0
         else:
-            avg_age = min_age = max_age = 0.0
+            min_age = max_age = 0.0
 
         # --- Производные ---
         log_products_count = float(np.log1p(products_count))
@@ -266,16 +449,13 @@ class FeatureBuilder:
         reg_num_per_producer = reg_num_count / max(producers_count, 1)
         trade_per_producer = trade_count / max(producers_count, 1)
 
-        # --- ATC-признаки (замена interchange_members) ---
+        # --- ATC-признаки ---
         atc_is_unknown = int(atc_level4_mode == 'Unkno')
         total_in_group = self.atc_level4_counts.get(atc_level4_mode, 0)
         atc_substitutes_count = max(total_in_group - 1, 0)
-        # Для Unknown — 0 (как в ноутбуке)
         if atc_is_unknown:
             atc_substitutes_count = 0
-        has_atc_substitutes = int(atc_substitutes_count > 0)
         log_atc_substitutes_count = float(np.log1p(atc_substitutes_count))
-
         log_klp_code_count = log_products_count
 
         return {
@@ -289,7 +469,7 @@ class FeatureBuilder:
             'has_combined_atc': has_combined_atc,
             'is_essential': is_essential,
             'is_narcotic': is_narcotic,
-            'has_russian_producer': has_russian_producer,
+            'has_russian_producer': int(df['country'].map(lambda c: self.country_groups.get(c) == 'Russia').any()),
             'atc_group_mode': atc_group_mode,
             'country_group_mode': country_group_mode,
             'primary_unit_type': primary_unit_type,
@@ -311,6 +491,7 @@ class FeatureBuilder:
             'has_atc_substitutes': has_atc_substitutes,
             'log_atc_substitutes_count': log_atc_substitutes_count,
         }
+
 
     # ========================================================
     # ДИНАМИКА
@@ -511,19 +692,21 @@ _builder_instance: Optional[FeatureBuilder] = None
 
 def init_feature_builder(db_engine, ohe_path='models/onehot_encoder_v2.pkl', metadata_path='models/metadata_v2.json'):
     """
-    Что это: синглтон — глобальная переменная, которая создаётся один раз при старте FastAPI.
-    Зачем: FeatureBuilder.__init__ делает 5+ SQL-запросов (кеши, справочники). 
-    Если создавать на каждый запрос — это 5 сек × N запросов. Синглтон — 5 сек при старте, потом 0.
+    Инициализирует глобальный экземпляр FeatureBuilder один раз при старте FastAPI.
     """
-    
     global _builder_instance
     _builder_instance = FeatureBuilder(db_engine, ohe_path, metadata_path)
 
 
 def build_features(smnn_code: str) -> Optional[pd.DataFrame]:
+    """
+    Глобальная функция-обёртка для получения признаков.
+    Делегирует вызов инициализированному синглтону.
+    """
     if _builder_instance is None:
-        raise RuntimeError("FeatureBuilder не инициализирован")
+        raise RuntimeError("FeatureBuilder не инициализирован. Вызовите init_feature_builder() при старте.")
     return _builder_instance.build_features(smnn_code)
+
 
 def get_builder() -> FeatureBuilder:
     """Доступ к синглтону (для /api/health и отладки)."""

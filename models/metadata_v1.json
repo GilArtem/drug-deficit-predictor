@@ -1,11 +1,7 @@
 {
-  "model_name": "RandomForest",
-  "version": "v1",
-  "date": "2026-10-19T20:23:19.390735",
-  "target": "deficit_risk",
-  "n_train": 6137,
-  "n_test": 1535,
-  "n_features": 76,
+  "model_type": "RandomForestClassifier",
+  "model_version": "v1",
+  "n_features": 75,
   "features": [
     "products_count",
     "producers_count",
@@ -22,6 +18,7 @@
     "min_age",
     "max_age",
     "log_products_count",
+    "log_klp_code_count",
     "log_reg_num_count",
     "log_trade_count",
     "log_producers_count",
@@ -35,12 +32,10 @@
     "log_atc_substitutes_count",
     "sales_last_month",
     "current_stock",
-    "current_stock_days",
     "sales_trend",
     "stock_trend",
     "avg_sales_3m",
     "avg_stock_3m",
-    "stock_to_sales_ratio",
     "atc_group_mode_A",
     "atc_group_mode_B",
     "atc_group_mode_C",
@@ -84,54 +79,49 @@
     "primary_unit_name_млн.МЕ",
     "primary_unit_name_шт."
   ],
-  "ohe_cols": [
-    "atc_group_mode",
-    "country_group_mode",
-    "primary_unit_type",
-    "primary_unit_name"
+  "classes": [
+    0,
+    1,
+    2
   ],
-  "metrics": {
-    "recall_class_2": 1.0,
-    "cv_mean": 0.9949367088607595,
-    "cv_std": 0.0062012398551472645
+  "class_labels": {
+    "0": "Низкий",
+    "1": "Средний",
+    "2": "Высокий"
   },
-  "params": {
+  "metrics": {
+    "recall_class_2": 0.9126984126984127,
+    "precision_class_2": 0.8333333333333334,
+    "f1_class_2": 0.8712121212121212,
+    "accuracy": 0.8541666666666666,
+    "cv_recall_mean": 0.866798418972332,
+    "cv_recall_std": 0.021766378652613258,
+    "cv_precision_mean": 0.8457068409467643,
+    "cv_f1_mean": 0.8559753470413638
+  },
+  "hyperparameters": {
     "n_estimators": 300,
     "max_depth": 15,
     "min_samples_leaf": 5,
+    "min_samples_split": 10,
     "class_weight": "balanced",
+    "random_state": 42,
+    "n_jobs": -1
+  },
+  "training_info": {
+    "n_samples_train": 6137,
+    "n_samples_val": 767,
+    "n_samples_test": 768,
+    "train_time_sec": 0.7457244396209717,
     "random_state": 42
   },
-  "models": {
-    "random_forest_full": {
-      "recall_c2": 1.0,
-      "precision_c2": 0.99,
-      "f1_c2": 0.9949748743718593,
-      "features": "full"
-    },
-    "xgboost_full": {
-      "recall_c2": 0.9797979797979798,
-      "precision_c2": 0.9797979797979798,
-      "f1_c2": 0.9797979797979798,
-      "best_iteration": 138,
-      "features": "full"
-    },
-    "random_forest_honest": {
-      "recall_c2": 0.98989898989899,
-      "precision_c2": 0.784,
-      "f1_c2": 0.875,
-      "features": "honest (no current_stock_days, stock_to_sales_ratio)"
-    },
-    "xgboost_honest": {
-      "recall_c2": 0.9595959595959596,
-      "precision_c2": 0.9895833333333334,
-      "f1_c2": 0.9743589743589743,
-      "best_iteration": 249,
-      "features": "honest (no current_stock_days, stock_to_sales_ratio)"
+  "data_info": {
+    "source": "synthetic_data.drug_features_2",
+    "n_samples_total": 7672,
+    "class_distribution": {
+      "class_0": 4327,
+      "class_1": 2084,
+      "class_2": 1261
     }
-  },
-  "proxies_removed": [
-    "current_stock_days",
-    "stock_to_sales_ratio"
-  ]
+  }
 }

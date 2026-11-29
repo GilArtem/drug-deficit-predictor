@@ -8,18 +8,16 @@ app/config.py — центральные настройки приложения
     from app.config import get_settings
     settings = get_settings()
     print(settings.db_url)       # postgresql://...
-    print(settings.model_path)   # /path/to/models/xgboost_honest_v2.pkl
+    print(settings.model_path)   # /path/to/models/random_forest_v1.pkl
 
 ⚠️ При старте валидирует типы (int, bool). Если в .env кривое значение —
 упадёт с ValidationError сразу, а не через 5 запросов.
 """
 
 from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Optional
-
 from pydantic import computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -70,9 +68,9 @@ class Settings(BaseSettings):
     db_pool_recycle: int = 1800      # 30 минут
 
     # ---------- Пути к моделям ----------
-    model_filename: str = "xgboost_honest_v2.pkl"
-    ohe_filename: str = "onehot_encoder_v2.pkl"
-    metadata_filename: str = "metadata_v2.json"
+    model_filename: str = "random_forest_v1.pkl"
+    ohe_filename: str = "onehot_encoder_v1.pkl"
+    metadata_filename: str = "metadata_v1.json"
     models_dir: str = "models"
 
     # ---------- CORS ----------
