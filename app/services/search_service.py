@@ -14,19 +14,14 @@ app/services/search_service.py — поиск препаратов по назв
 При limit=20 → ~1 сек. Для MVP приемлемо; в prod — кешировать.
 
 SQL injection: используем параметры через SQLAlchemy text(), никогда f-string!
-
-TODO !! В production — экранировать % и _ в пользовательском вводе!!
 """
 
 from __future__ import annotations
-
 import logging
 from typing import Optional
-
 import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-
 from app.core.feature_builder import build_features
 from app.core.model_loader import CLASS_LABELS, predict_proba
 from app.schemas.response import (
@@ -50,7 +45,7 @@ DEFAULT_LIMIT = 20
 # COUNT — сколько всего СМНН подходит под запрос
 _SQL_COUNT = text("""
     SELECT COUNT(DISTINCT smnn_code) AS total
-    FROM raw_data.drug_products
+    FROM cleaned_data.drug_products_cleaned
     WHERE actual = TRUE
       AND smnn_code IS NOT NULL
       AND (
@@ -66,7 +61,7 @@ _SQL_ITEMS = text("""
         dp.standard_inn,
         dp.standard_form,
         dp.standard_doze
-    FROM raw_data.drug_products dp
+    FROM cleaned_data.drug_products_cleaned dp
     WHERE dp.actual = TRUE
       AND dp.smnn_code IS NOT NULL
       AND (
@@ -82,7 +77,7 @@ _SQL_TRADE_NAMES = text("""
     SELECT
         smnn_code,
         ARRAY_AGG(DISTINCT name_trade) FILTER (WHERE name_trade IS NOT NULL) AS trade_names
-    FROM raw_data.drug_products
+    FROM cleaned_data.drug_products_cleaned
     WHERE actual = TRUE
       AND smnn_code = ANY(:codes)
     GROUP BY smnn_code
@@ -132,8 +127,6 @@ def search_drugs(
         engine = get_engine()
 
     # --- Паттерн для ILIKE: '%ибупрофен%' ---
-    # ⚠️ % и _ в q — экранируем, чтобы не было инъекций в LIKE.
-    # (Для MVP достаточно; в prod — отдельная функция escape_like)
     pattern = f"%{q}%"
 
     # --- 1. COUNT ---

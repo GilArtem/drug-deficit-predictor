@@ -6,8 +6,8 @@ app/main.py — точка входа FastAPI-сервиса прогнозир�
 
 Что делает при старте (lifespan):
 1. get_engine()           — создаёт пул соединений с PostgreSQL.
-2. init_feature_builder() — загружает OneHotEncoder, справочники, кеши (~5 SQL).
-3. get_model()            — загружает XGB-honest .pkl.
+2. init_feature_builder() — загружает OneHotEncoder, справочники, кеши.
+3. get_model()            — загружает Random Forest .pkl.
 
 Если что-то упало — сервис НЕ стартует (fail-fast). Это правильно:
 лучше упасть при старте, чем отдавать 500 на каждый запрос.
@@ -119,7 +119,7 @@ app = FastAPI(
     version=settings.app_version,
     description=(
         "Прогнозирование риска дефицита лекарственных средств. "
-        "Модель: XGB-honest."
+        "Модель: Random Forest."
     ),
     debug=settings.debug,
     lifespan=lifespan,
@@ -205,37 +205,6 @@ def health() -> HealthResponse:
         status_code=http_code,
         content=body.model_dump(mode='json', by_alias=True)
     )
-
-
-# @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-# def root() -> str:
-#     """
-#     Заглушка главной страницы. Далее заменим на реальный UI.
-#     """
-#     return f"""
-#     <!DOCTYPE html>
-#     <html lang="ru">
-#     <head>
-#         <meta charset="utf-8">
-#         <title>{settings.app_name}</title>
-#         <style>
-#             body {{ font-family: system-ui, sans-serif; max-width: 720px; margin: 60px auto; padding: 0 20px; }}
-#             h1 {{ color: #1e3a8a; }}
-#             code {{ background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }}
-#             a {{ color: #2563eb; }}
-#         </style>
-#     </head>
-#     <body>
-#         <h1>💊 {settings.app_name}</h1>
-#         <p>Версия <code>{settings.app_version}</code> — сервис работает.</p>
-#         <p>
-#             <a href="/api/health">/api/health</a> — проверка статуса<br>
-#             <a href="/docs">/docs</a> — Swagger UI (интерактивная документация)
-#         </p>
-#         <p><em>UI появится позже.</em></p>
-#     </body>
-#     </html>
-#     """
 
 @app.get("/", response_class=FileResponse, include_in_schema=False)
 def root():

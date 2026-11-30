@@ -14,16 +14,13 @@ app/services/risk_service.py — полный прогноз риска для �
 - ошибка при predict_proba        → risk=None, error_message (не падаем)
 
 - Идемпотентно: get_risk не меняет БД, только читает.
-- Стоимость: build_features() ~5 SQL + predict_proba ~50 мс.
+- Стоимость: build_features() ~2 быстрых SQL + predict_proba ~50 мс.
   
-TODO  !!Для MVP — ок; в prod — кеш на 1 час (Шаг 11).!!
 """
 
 from __future__ import annotations
-
 import logging
 from typing import Optional
-
 import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -49,15 +46,15 @@ logger = logging.getLogger(__name__)
 
 _SQL_STATIC = text("""
     SELECT
-        dp.standard_inn,
-        dp.standard_form,
-        dp.standard_doze,
+        MAX(dp.standard_inn) AS standard_inn,
+        MAX(dp.standard_form) AS standard_form,
+        MAX(dp.standard_doze) AS standard_doze,
         ARRAY_AGG(DISTINCT dp.name_trade)
             FILTER (WHERE dp.name_trade IS NOT NULL) AS trade_names
-    FROM raw_data.drug_products dp
+    FROM cleaned_data.drug_products_cleaned dp
     WHERE dp.smnn_code = :smnn_code
       AND dp.actual = TRUE
-    GROUP BY dp.smnn_code, dp.standard_inn, dp.standard_form, dp.standard_doze
+    GROUP BY dp.smnn_code
 """)
 
 # ============================================================
@@ -66,13 +63,13 @@ _SQL_STATIC = text("""
 
 _SQL_PRODUCERS = text("""
     SELECT DISTINCT
-        dp.name_producer AS name,
+        dp.name_producer_normalized AS name,
         dp.country AS country
-    FROM raw_data.drug_products dp
+    FROM cleaned_data.drug_products_cleaned dp
     WHERE dp.smnn_code = :smnn_code
       AND dp.actual = TRUE
-      AND dp.name_producer IS NOT NULL
-    ORDER BY dp.name_producer
+      AND dp.name_producer_normalized IS NOT NULL
+    ORDER BY dp.name_producer_normalized
 """)
 
 
@@ -174,10 +171,7 @@ def get_risk(
             ),
         )
 
-        # --- 6. Рекомендации (Шаг 9 — заглушка; заменим на генератор) ---
-        # recommendations = _placeholder_recommendations(
-        #     pred_class=pred_class, snapshot=snapshot
-        # )
+        # --- 6. Рекомендации 
         recommendations = generate_recommendations(pred_class, snapshot)
 
         logger.info(
@@ -277,35 +271,3 @@ def _compute_days_of_stock(features: pd.DataFrame, dynamic_available: bool) -> D
         current_stock=current_stock,
         daily_sales=round(daily_sales, 1),
     )
-
-
-# # ============================================================
-# # РЕКОМЕНДАЦИИ — ЗАГЛУШКА (заменим на Шаге 9)
-# # ============================================================
-# def _placeholder_recommendations(pred_class: int, snapshot: FeaturesSnapshot) -> list[str]:
-#     """
-#     Простые рекомендации по классу риска.
-#     Шаг 9 заменит на полноценный recommendation.py.
-#     """
-#     if pred_class == 2:  # высокий
-#         recs = [
-#             "Увеличить страховой запас (рекомендуется ×1.5 от текущего).",
-#             "Связаться с альтернативными поставщиками.",
-#         ]
-#         if snapshot.has_atc_substitutes:
-#             recs.append("Рассмотреть аналоги по ATC-группе.")
-#         if snapshot.is_essential:
-#             recs.append("⚠️ ЖНВЛП — критичный препарат, эскалировать в закупки.")
-#     elif pred_class == 1:  # средний
-#         recs = [
-#             "Мониторить остатки еженедельно.",
-#             "Пересмотреть нормативы страхового запаса.",
-#         ]
-#         if snapshot.is_essential:
-#             recs.append("ЖНВЛП — приоритетный контроль.")
-#     else:  # низкий
-#         recs = [
-#             "Поддерживать текущий уровень запаса.",
-#             "Плановый пересмотр — через квартал.",
-#         ]
-#     return recs

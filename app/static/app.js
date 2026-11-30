@@ -280,41 +280,6 @@ function renderRiskModal(data) {
         ? `<p class="modal-subtitle">ТН: ${escapeHtml(data.trade_names.join(', '))}</p>`
         : '';
 
-    // Блок риска
-    // let riskHtml = '';
-    // if (data.risk) {
-    //     const cls = riskClassToCss(data.risk.class);
-    //     const p = (data.risk.probability * 100).toFixed(1);
-    //     const pl = (data.risk.probabilities.low * 100).toFixed(1);
-    //     const pm = (data.risk.probabilities.medium * 100).toFixed(1);
-    //     const ph = (data.risk.probabilities.high * 100).toFixed(1);
-
-    //     riskHtml = `
-    //         <div class="risk-block risk-${cls}">
-    //             <div>
-    //                 <div class="risk-label" style="color: var(--color-${cls});">
-    //                     ${escapeHtml(data.risk.label)} риск
-    //                 </div>
-    //                 <div class="risk-prob">Вероятность: ${p}%</div>
-    //             </div>
-    //         </div>
-    //         <div class="proba-bar">
-    //             <div class="proba-seg proba-low" style="width: ${pl}%">${pl}%</div>
-    //             <div class="proba-seg proba-medium" style="width: ${pm}%">${pm}%</div>
-    //             <div class="proba-seg proba-high" style="width: ${ph}%">${ph}%</div>
-    //         </div>
-    //     `;
-    // } else {
-    //     riskHtml = `
-    //         <div class="risk-block risk-none">
-    //             <div>
-    //                 <div class="risk-label" style="color: var(--color-muted);">Нет данных</div>
-    //                 <div class="risk-prob">Недостаточно данных для прогноза</div>
-    //             </div>
-    //         </div>
-    //     `;
-    // }
-
     // ============================================================
     // Блок риска — Вариант 1: светофор + уверенность + tooltip
     // ============================================================
