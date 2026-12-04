@@ -2,6 +2,7 @@
 # Запуск:    docker compose up
 # Остановка: docker compose down
 # Логи:      docker compose logs -f api
+# Логи Redis: docker compose logs -f redis
 #
 #  PostgreSQL у нас УДАЛЁННЫЙ (192.144.12.202) — 
 #    поэтому контейнер postgres НЕ нужен.
@@ -9,6 +10,39 @@
 # ============================================================
 
 services:
+  # ============================================================
+  # Redis — Online Feature Store (кэш признаков)
+  # ============================================================
+  redis:
+    image: redis:7-alpine
+    container_name: drug-deficit-redis
+    ports:
+      - "6379:6379"  # Для отладки: redis-cli -h localhost -p 6379
+    volumes:
+      - redis_data:/data  # Persist данных Redis
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - drug-deficit-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+  
+  # ============================================================
+  # API — FastAPI приложение
+  # ============================================================
   api:
     # Имя образа
     image: drug-deficit-api:latest
@@ -46,6 +80,9 @@ services:
 
     # Рестарт при падении (не при --reload: uvicorn сам)
     restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
 
     # Ждать healthcheck перед "здоровым" статусом
     healthcheck:
@@ -61,3 +98,17 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+# ============================================================
+# Volumes — для persist данных
+# ============================================================
+volumes:
+  redis_data:
+    driver: local
+
+# ============================================================
+# Networks — изолированная сеть для контейнеров
+# ============================================================
+networks:
+  drug-deficit-network:
+    driver: bridge
