@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     debug: bool = False
     log_level: str = "INFO"
 
+    # ---------- Redis ----------
+    redis_host: str = "redis"
+    redis_port: int = 6379
+    redis_db: int = 0
+    redis_ttl: int = 3600
+
     # ---------- PostgreSQL ----------
     # Без дефолтов для db_host/db_user/db_password/db_name —
     # .env ОБЯЗАТЕЛЕН. Если чего-то не хватает — ValidationError на старте.
@@ -134,6 +140,8 @@ class Settings(BaseSettings):
             return ["*"]
         return [o.strip() for o in raw.split(",") if o.strip()]
 
+class Config:
+        env_file = ".env"
 
 # ============================================================
 # СИНГЛТОН
