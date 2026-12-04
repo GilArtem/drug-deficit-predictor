@@ -91,7 +91,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 40s
-
+    # явное подключение к той же сети, что и Redis
+    networks:
+      - drug-deficit-network
     # Логи (для удобства)
     logging:
       driver: "json-file"
