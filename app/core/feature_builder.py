@@ -112,23 +112,26 @@ class FeatureBuilder:
         if cached_features is not None:
             logger.info(f"✅ Признаки получены из кэша: {smnn_code}")
             result = pd.DataFrame([cached_features])
-            # ✅ Явно сортируем колонки в правильном порядке
+            # Убираем служебное поле dynamic_available из колонок
+            if 'dynamic_available' in result.columns:
+                result.attrs['dynamic_available'] = result['dynamic_available'].iloc[0]
+                result = result.drop(columns=['dynamic_available'])
+            # Сортируем колонки в правильном порядке
             result = result[self.honest_features]
-            result.attrs['dynamic_available'] = cached_features.get('dynamic_available', True)
             return result
 
         # 2. Кэш промах — считаем из БД
         logger.info(f"📊 Признаки не найдены в кэше, считаем из БД: {smnn_code}")
 
-        # 1. Загружаем предрасчитанные признаки и сырые очищенные строки
+        # Загружаем предрасчитанные признаки и сырые очищенные строки
         df_cleaned, precalculated = self._load_static(smnn_code)
         if df_cleaned.empty:
             return None
 
-        # 2. Считаем статические признаки (используя precalculated где возможно)
+        # Считаем статические признаки
         static_features = self._compute_static_features(df_cleaned, precalculated)
 
-        # 3. Загружаем и считаем динамику
+        # Загружаем и считаем динамику
         df_sales, df_stock = self._load_dynamic(smnn_code)
         dynamic_available = (not df_sales.empty) and (not df_stock.empty)
 
@@ -137,18 +140,19 @@ class FeatureBuilder:
         else:
             dynamic_features = self.dynamic_medians.copy()
 
-        # 4. Сборка и OneHot Encoding
+        # 3. Сборка и OneHot Encoding → получаем 75 признаков
         all_features = {**static_features, **dynamic_features}
         result = self._apply_onehot(all_features)
         result.attrs['dynamic_available'] = dynamic_available
 
-        # 5. Сохраняем в кэш
+        # 4. Сохраняем в кэш ПОЛНЫЙ 75-признаковый вектор (после OneHot!)
         if dynamic_available:
-            set_features_to_cache(smnn_code, all_features)
-            logger.info(f"💾 Признаки сохранены в кэш: {smnn_code}")
+            features_dict = result.iloc[0].to_dict()
+            features_dict['dynamic_available'] = dynamic_available
+            set_features_to_cache(smnn_code, features_dict)
+            logger.info(f"💾 Полный feature vector сохранён в кэш: {smnn_code}")
             
         return result
-
 
     # ========================================================
     # ЗАГРУЗКА СТАТИКИ
