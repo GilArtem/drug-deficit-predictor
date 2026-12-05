@@ -98,31 +98,6 @@ class FeatureBuilder:
     # ========================================================
     # ПУБЛИЧНЫЙ МЕТОД
     # ========================================================
-
-    # def build_features(self, smnn_code: str) -> Optional[pd.DataFrame]:
-    #     # 1. Загружаем предрасчитанные признаки и сырые очищенные строки
-    #     df_cleaned, precalculated = self._load_static(smnn_code)
-    #     if df_cleaned.empty:
-    #         return None
-
-    #     # 2. Считаем статические признаки (используя precalculated где возможно)
-    #     static_features = self._compute_static_features(df_cleaned, precalculated)
-
-    #     # 3. Загружаем и считаем динамику
-    #     df_sales, df_stock = self._load_dynamic(smnn_code)
-    #     dynamic_available = (not df_sales.empty) and (not df_stock.empty)
-
-    #     if dynamic_available:
-    #         dynamic_features = self._compute_dynamic_features(df_sales, df_stock)
-    #     else:
-    #         dynamic_features = self.dynamic_medians.copy()
-
-    #     # 4. Сборка и OneHot Encoding
-    #     all_features = {**static_features, **dynamic_features}
-    #     result = self._apply_onehot(all_features)
-    #     result.attrs['dynamic_available'] = dynamic_available
-    #     return result
-
     def build_features(self, smnn_code: str) -> Optional[pd.DataFrame]:
         """ 
         Построить признаки для СМНН с использованием кэша Redis.
@@ -137,7 +112,9 @@ class FeatureBuilder:
         if cached_features is not None:
             logger.info(f"✅ Признаки получены из кэша: {smnn_code}")
             result = pd.DataFrame([cached_features])
-            result.attrs['dynamic_available'] = True  # Предполагаем, что в кэше есть динамика
+            # ✅ Явно сортируем колонки в правильном порядке
+            result = result[self.honest_features]
+            result.attrs['dynamic_available'] = cached_features.get('dynamic_available', True)
             return result
 
         # 2. Кэш промах — считаем из БД
@@ -176,54 +153,6 @@ class FeatureBuilder:
     # ========================================================
     # ЗАГРУЗКА СТАТИКИ
     # ========================================================
-
-    # def _load_static(self, smnn_code: str) -> tuple[pd.DataFrame, Optional[dict]]:
-    #     """
-    #     1. Быстрый запрос к Feature Store за тяжелыми агрегациями.
-    #     2. Запрос к cleaned_data за оставшимися строками для расчета мод.
-    #     """
-    #     # 1. Молниеносный запрос к Feature Store (1 строка, 1 индекс)
-    #     query_fs = text("""
-    #         SELECT 
-    #             products_count, 
-    #             producers_count, 
-    #             countries_count, 
-    #             is_essential, 
-    #             is_narcotic, 
-    #             has_atc_substitutes, 
-    #             avg_age
-    #         FROM features_layer.drug_features_historical
-    #         WHERE smnn_code = :smnn_code
-    #     """)
-        
-    #     with self.engine.connect() as conn:
-    #         fs_row = conn.execute(query_fs, {'smnn_code': smnn_code}).mappings().first()
-            
-    #     precalculated_features = dict(fs_row) if fs_row else None
-
-    #     # 2. Cleaned Data (уже нормализовано! 1-10 строк на СМНН)
-    #     query_cleaned = text("""
-    #         SELECT
-    #             name_trade, 
-    #             standard_form, 
-    #             standard_doze, 
-    #             number_registration,
-    #             name_producer_normalized, 
-    #             country_group, 
-    #             is_russian,
-    #             atc_level4, 
-    #             unit_type, 
-    #             unit_name, 
-    #             date_registration
-    #         FROM cleaned_data.drug_products_cleaned
-    #         WHERE smnn_code = :smnn_code
-    #           AND actual = TRUE
-    #     """)
-    #     with self.engine.connect() as conn:
-    #         df = pd.read_sql(query_cleaned, conn, params={'smnn_code': smnn_code})
-            
-    #     return df, precalculated_features
-
     def _load_static(self, smnn_code: str) -> tuple[pd.DataFrame, Optional[dict]]:
         """
         1. Быстрый запрос к Feature Store за тяжелыми агрегациями.
@@ -499,32 +428,6 @@ class FeatureBuilder:
             logger.warning(f"unit_canon не загружен: {e}")
             return {}
 
-    # def _load_dynamic_medians(self) -> dict:
-    #     query = text("""
-    #         WITH last_3m AS (
-    #             SELECT sales_quantity, stock_quantity
-    #             FROM synthetic_data.drug_sales_2
-    #             JOIN synthetic_data.drug_stock_2 USING (smnn_code, month)
-    #             ORDER BY month DESC LIMIT 3
-    #         )
-    #         SELECT
-    #             PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sales_quantity) AS m1,
-    #             PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sales_quantity) AS m2,
-    #             PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY stock_quantity) AS m3,
-    #             PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY stock_quantity) AS m4
-    #         FROM last_3m
-    #     """)
-    #     with self.engine.connect() as conn:
-    #         row = conn.execute(query).fetchone()
-    #     return {
-    #         'sales_last_month': int(row[0] or 0),
-    #         'avg_sales_3m': float(row[1] or 0),
-    #         'current_stock': int(row[2] or 0),
-    #         'avg_stock_3m': float(row[3] or 0),
-    #         'sales_trend': 1.0,
-    #         'stock_trend': 1.0,
-    #     }
-
     def _load_dynamic_medians(self) -> dict:
         query = text("""
             WITH last_3m AS (
@@ -569,8 +472,6 @@ class FeatureBuilder:
     def flush_cache(self) -> bool:
         """Очистить весь кэш (использовать с осторожностью!)."""
         return flush_all()
-
-
 
 # ============================================================
 # СИНГЛТОН
