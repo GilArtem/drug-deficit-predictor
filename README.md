@@ -396,6 +396,19 @@ drug-deficit-predictor/
 │   ├── 04_synthetic_data_generation.ipynb
 │   └── 05_model_experiments_and_training.ipynb
 │
+├── data/
+│   ├──raw/
+│   │   ├── drug_products.csv
+│   │   ├── interchange_groups.csv
+│   │   ├── interchange_members.csv
+│   │   ├── mnn_reference.csv
+│   │   └── unit_reference.csv
+│
+├── docs/
+│   ├── report.pdf                # Отчет 
+│   ├── architecture.png          # Схема архитектуры проекта 
+│   └── presentation.pdf          # Презентация
+│
 ├── src/
 │   ├── update_feature_store.py   # Обновление Offline Feature Store
 │   └── sync_to_redis.py          # Синхронизация признаков в Redis
@@ -405,9 +418,16 @@ drug-deficit-predictor/
 │   ├── onehot_encoder_v1.pkl     # Обученный энкодер
 │   └── metadata_v1.json          # Метаданные модели
 │
+├── tests/
+│   ├── test_api.py
+│   └── test_feature_builder.py
+│
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
+├── .env
+├── .gitignore
+├── .dockerignore
 └── README.md
 ```
 
