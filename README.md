@@ -6,473 +6,590 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-336791.svg)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg)](https://www.docker.com/)
-
-
-## 📋 Оглавление
-
-- [Описание](#-описание-проекта)
-- [Архитектура](#-архитектура)
-- [Быстрый старт](#-быстрый-старт)
-- [API](#-api)
-- [ML-модель](#-ml-модель)
-- [Структура проекта](#-структура-проекта)
-- [Функциональные возможности](#-функциональные-возможности)
-- [Ограничения](#-ограничения-и-известные-проблемы)
-- [Скриншоты](#-скриншоты)
-- [Ссылки и ресурсы](#-ссылки-и-ресурсы)
+> **Важно:** обучающая целевая переменная `deficit_risk` формируется на основе синтетических данных. Поэтому результат модели является экспериментальной оценкой риска в рамках разработанного проекта, а не подтверждённым прогнозом фактического дефицита на реальном фармацевтическом рынке.
 
 ---
 
+## Содержание
 
-## 📋 Описание проекта
-
-Проект представляет собой веб-сервис, который позволяет пользователям получать прогноз риска дефицита для конкретного лекарственного препарата. Система анализирует исторические данные об остатках и продажах, учитывает характеристики препарата (ЖНВЛП, производитель, наличие аналогов) и выдает прогноз с рекомендациями по действиям.
-
-### Целевая аудитория
-- **Фармацевтические дистрибьюторы** — для оптимизации закупок
-- **Аптечные сети** — для управления ассортиментом
-- **Логистические отделы** — для планирования поставок
-- **Государственные учреждения** — для мониторинга ЖНВЛП
-
-### Технические задачи проекта
-1. Создать ML-модель для классификации риска дефицита (3 класса: низкий/средний/высокий)
-2. Разработать веб-интерфейс для взаимодействия с моделью
-3. Интегрировать данные из реестра ЕСКЛП и синтетические данные об остатках/продажах
-4. Обеспечить скорость ответа < 2 секунд на запрос
-
-### Источники данных
-1. **Реестр нормативно-справочной информации Минздрава РФ** (nsi.rosminzdrav.ru)
-   - Лекарственные препараты (товарные позиции)
-   - Справочник МНН
-   - Единицы измерения
-   - Группы взаимозаменяемости
-   - Члены групп взаимозаменяемости
-
-2. **Синтетические данные** 
-   - Исторические остатки на складах (24 месяца)
-   - Исторические продажи (24 месяца)
+- [Назначение проекта](#назначение-проекта)
+- [Архитектура и поток данных](#архитектура-и-поток-данных)
+- [Источники данных](#источники-данных)
+- [Хранилище данных](#хранилище-данных)
+- [Подготовка данных](#подготовка-данных)
+- [Обучение модели](#обучение-модели)
+- [Feature Store и обновление признаков](#feature-store-и-обновление-признаков)
+- [Работа API](#работа-api)
+- [Технологический стек](#технологический-стек)
+- [Структура проекта](#структура-проекта)
+- [Запуск проекта](#запуск-проекта)
+- [Регламентное обновление данных](#регламентное-обновление-данных)
+- [Ограничения и дальнейшее развитие](#ограничения-и-дальнейшее-развитие)
 
 ---
 
+## Назначение проекта
 
-## 🏗 Архитектура
+Drug Deficit Predictor предназначен для поиска лекарственных препаратов и получения оценки риска дефицита для выбранной позиции.
+
+Основные возможности:
+
+- поиск лекарственных препаратов по торговому наименованию или международному непатентованному наименованию (МНН);
+- получение информации о препарате, лекарственной форме, дозировке и производителях;
+- формирование признаков для выбранного кода СМНН;
+- классификация риска по трём классам;
+- отображение вероятностей классов, ключевых характеристик и рекомендаций;
+- использование Redis для быстрого получения заранее подготовленных признаков.
+
+Классы целевой переменной:
+
+| Значение | Класс |
+|---:|---|
+| `0` | Низкий риск |
+| `1` | Средний риск |
+| `2` | Высокий риск |
+
+---
+
+## Архитектура и поток данных
+
+В проекте существуют два связанных, но разных контура:
+
+1. **Контур подготовки данных и обучения** — загрузка и обработка справочников, подготовка синтетических данных, создание обучающей выборки и обучение модели.
+2. **Контур эксплуатации** — регулярное обновление признаков, синхронизация с Redis и получение прогнозов через FastAPI.
+
+Общая последовательность:
 
 ```mermaid
-flowchart TB
-    subgraph Client["🖥️ Клиент"]
-        UI["Браузер<br/>(HTML/CSS/JS)"]
-    end
+flowchart TD
+    A["Портал НСИ Минздрава России<br/>ЕСКЛП"] --> B["CSV-файлы справочников"]
+    B --> C["src/load_raw_data.py"]
+    C --> D[("PostgreSQL<br/>raw_data.*")]
+    D --> E["notebooks/01_eda.ipynb<br/>анализ данных"]
+    D --> F["notebooks/02_preprocessing.ipynb"]
+    R[("ref_data.*<br/>эталонные справочники")] --> F
+    F --> G[("cleaned_data.drug_products_cleaned")]
+    G --> H["notebooks/03_agg_drug_products.ipynb"]
+    H --> I[("cleaned_data.drug_products_agg")]
 
-    subgraph API["⚙️ FastAPI (Docker-контейнер)"]
-        R1["GET /api/search"]
-        R2["GET /api/risk/{smnn_code}"]
-        R3["GET /api/health"]
-        S1["search_service"]
-        S2["risk_service"]
-        S3["recommendation"]
-        FB["FeatureBuilder<br/>(74 признака)"]
-        ML["Model Loader<br/>(XGB-honest .pkl)"]
-    end
+    I --> J["notebooks/04_synthetic_data_generation.ipynb"]
+    J --> K[("synthetic_data.drug_sales_2<br/>synthetic_data.drug_stock_2")]
+    J --> L[("synthetic_data.drug_features_2")]
+    L --> M["notebooks/05_model_experiments_and_training.ipynb"]
+    M --> N["Random Forest + OneHotEncoder"]
+    N --> O["models/*.pkl + metadata_v1.json"]
 
-    subgraph DB["🐘 PostgreSQL 17 (удалённая)"]
-        RAW["raw_data<br/>(ЕСКЛП, 5 таблиц)"]
-        SYN["synthetic_data<br/>(drug_sales, drug_stock)"]
-        REF["ref_data<br/>(canon-справочники)"]
-    end
+    I --> P["src/update_feature_store.py"]
+    K --> P
+    P --> Q[("features_layer.drug_features_historical<br/>+ archive")]
 
-    UI -- "fetch q=ибупрофен" --> R1
-    R1 --> S1
-    S1 -- "ILIKE по name_trade/standard_inn" --> RAW
-    S1 -- "build_features + predict_proba" --> FB
-    FB --> ML
-    S1 -- "SearchResponse" --> UI
+    Q --> S["src/sync_to_redis.py"]
+    K --> S
+    G --> S
+    S --> T[("Redis<br/>Online Feature Store")]
 
-    UI -- "click → smnn_code" --> R2
-    R2 --> S2
-    S2 -- "статика СМНН" --> RAW
-    S2 -- "build_features" --> FB
-    FB -- "5 SQL" --> RAW
-    FB -- "sales/stock" --> SYN
-    FB -- "справочники" --> REF
-    S2 -- "predict_proba" --> ML
-    S2 --> S3
-    S3 -- "RiskResponse + рекомендации" --> UI
-
-    R3 --> DB
-    R3 --> ML
+    U["Браузер"] --> V["FastAPI"]
+    V --> W["SearchService / RiskService"]
+    W --> X["FeatureBuilder"]
+    X <--> T
+    X --> Q
+    X --> G
+    X --> K
+    W --> Y["Model Loader<br/>Random Forest"]
+    O --> Y
+    Y --> Z["Класс риска, вероятности,<br/>характеристики и рекомендации"]
+    Z --> U
 ```
 
-**Поток запроса:**
-1. Пользователь вводит название → `GET /api/search?q=...`
-2. Сервис ищет СМНН в `raw_data.drug_products` (ILIKE по `name_trade`/`standard_inn`)
-3. Возвращает список форм с превью риска 
-4. Клик по карточке → `GET /api/risk/{smnn_code}`
-5. Сервис считает 74 признака (`feature_builder`), прогоняет через модель, генерирует рекомендации
+PostgreSQL — отдельная удалённая база данных. В Docker Compose запускаются контейнер FastAPI и Redis; отдельный контейнер PostgreSQL в текущей конфигурации не используется.
 
-**Технологический стек:**
-| Компонент | Технология | Назначение |
+---
+
+## Источники данных
+
+### 1. Справочники ЕСКЛП
+
+Источник справочной информации — [портал нормативно-справочной информации Минздрава России](https://nsi.rosminzdrav.ru/).
+
+Данные ЕСКЛП используются для получения характеристик лекарственных препаратов, в том числе:
+
+- код СМНН;
+- торговое наименование;
+- МНН;
+- лекарственная форма и дозировка;
+- производитель;
+- страна производителя;
+- код ATC;
+- признаки ЖНВЛП и наркотических/психотропных препаратов;
+- регистрационные сведения и другие атрибуты.
+
+Загруженные исходные данные сохраняются в PostgreSQL в схеме `raw_data`. После очистки и нормализации результат записывается в `cleaned_data`.
+
+### 2. Синтетические данные
+
+Синтетические данные используются для моделирования динамики продаж и складских остатков, а также для формирования целевой переменной при обучении модели.
+
+Они являются **отдельным источником данных** и не относятся к выгрузке ЕСКЛП.
+
+В PostgreSQL для них выделена схема `synthetic_data`. В частности, проект использует таблицы:
+
+- `drug_sales_2` — синтетическая динамика продаж;
+- `drug_stock_2` — синтетическая динамика складских остатков;
+- `drug_features_2` — подготовленная обучающая таблица с признаками и `deficit_risk`.
+
+Синтетические данные позволяют разработать и проверить ML-процесс, но не заменяют реальные сведения о продажах и остатках.
+
+---
+
+## Хранилище данных
+
+Проект использует PostgreSQL с логическим разделением данных по схемам.
+
+| Схема | Назначение | Примеры таблиц |
 |---|---|---|
-| Бэкенд | **FastAPI 0.115+** | REST API, автодокументация |
-| БД | **PostgreSQL 17** | Хранение данных (raw_data, synthetic_data, ref_data) |
-| ML | **XGBoost 3.2 + scikit-learn 1.6** | Модель, OneHotEncoder |
-| Данные | **pandas 2.2, numpy 2.2** | Обработка |
-| Контейнеризация | **Docker + docker-compose** | Деплой |
-| Фронт | **HTML/CSS/JS** | UI |
+| `raw_data` | Исходные данные ЕСКЛП | `drug_products` |
+| `cleaned_data` | Очищенные и нормализованные справочные данные | `drug_products_cleaned`, `drug_products_agg` |
+| `ref_data` | Справочники нормализации | `producer_canon`, `country_groups`, `unit_canon` |
+| `synthetic_data` | Синтетические продажи, остатки и обучающая выборка | `drug_sales_2`, `drug_stock_2`, `drug_features_2` |
+| `features_layer` | Offline Feature Store и история его состояний | `drug_features_historical`, `drug_features_historical_archive` |
 
---- 
+### Роль основных таблиц
 
-
-## 🚀 Быстрый старт
-
-### Вариант 1: Docker (рекомендуется)
-
-**Требования:** Docker Desktop (Windows/macOS) или Docker Engine (Linux) + Docker Compose v2.
-
-```bash
-# 1. Клонировать репозиторий
-git clone https://github.com/GilArtem/drug-deficit-predictor.git
-cd drug-deficit-predictor
-
-# 2. Создать .env из шаблона и заполнить реальными кредами
-cp .env.example .env
-# Отредактировать .env: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
-
-# 3. Убедиться, что модели лежат в models/
-ls models/
-# Ожидаемо: xgboost_honest_v1.pkl, onehot_encoder_v1.pkl, metadata_v1.json
-
-# 4. Собрать и запустить
-docker compose up -d --build
-
-# 5. Проверить
-curl http://localhost:8000/api/health
-```
-Открыть в браузере: http://localhost:8000/
-
-### Вариант 2: Локально (для разработки)
-
-Требования: Python 3.10+, PostgreSQL 17
-
-``` bash
-# 1. Создать venv
-python -m venv venv
-# Windows:
-venv\Scripts\activate
-# Linux/macOS:
-source venv/bin/activate
-
-# 2. Установить зависимости
-pip install -r requirements.txt
-
-# 3. Настроить .env (как в варианте 1)
-cp .env.example .env
-# Отредактировать .env
-
-# 4. Запустить uvicorn
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
---- 
-
-
-## 🎯 API
-
-**Все эндпоинты доступны с автодокументацией в Swagger UI:** http://localhost:8000/docs
-
-- GET /api/health
-
-Проверка статуса сервиса (БД + модель + FeatureBuilder).
-
-Ответ 200:
-
-``` json
-{
-  "status": "ok",
-  "app": "Drug Deficit Predictor",
-  "version": "1.0.0",
-  "components": {
-    "database": {"status": "ok", "server_version": "17.9", "latency_ms": 24.5},
-    "model": {"status": "ok", "model_type": "XGBClassifier", "n_features": 74, "classes": [0, 1, 2]},
-    "feature_builder": {"status": "ok", "n_features": 74, "atc_groups_loaded": 720}
-  }
-}
-```
-
-- GET /api/search?q=...&limit=20&offset=0
-
-Поиск препаратов по названию (торговое или МНН).
-
-Пример: GET /api/search?q=ибупрофен&limit=5
-
-Ответ:
-
-``` json
-{
-  "total": 40,
-  "limit": 5,
-  "offset": 0,
-  "items": [
-    {
-      "smnn_code": "21.20.10.141-000035-1-00080-0000000000000",
-      "standard_inn": "ИБУПРОФЕН",
-      "standard_form": "РАСТВОР ДЛЯ ВНУТРИВЕННОГО ВВЕДЕНИЯ",
-      "standard_doze": "5 мг/мл",
-      "trade_names": ["ИБУПРОФЕН-БИННОФАРМ", "Педеа"],
-      "risk_preview": {"class": 0, "label": "Низкий", "probability": 0.9999}
-    }
-  ]
-}
-```
-
-TODO (после Redis-кеша): сейчас риск считается для каждой карточки — до 30 секунд при limit=20. После кеширования — <1 сек.
-
-- GET /api/risk/{smnn_code}
-
-Полный прогноз для одного СМНН.
-
-Ответ 200:
-
-``` json
-{
-  "smnn_code": "21.10.51.121-000001-1-00120-0000000000000",
-  "standard_inn": "ПОЛИВИТАМИНЫ+ПРОЧИЕ ПРЕПАРАТЫ",
-  "standard_form": "СИРОП",
-  "standard_doze": null,
-  "trade_names": ["Фероглобин-В 12"],
-  "risk": {
-    "class": 1,
-    "label": "Средний",
-    "probability": 0.998,
-    "probabilities": {"low": 0.0007, "medium": 0.998, "high": 0.0012}
-  },
-  "features_snapshot": {
-    "products_count": 2,
-    "producers_count": 1,
-    "is_essential": false,
-    "is_narcotic": false,
-    "has_atc_substitutes": true,
-    "avg_age": 17.14
-  },
-  "dynamic_data_available": true,
-  "recommendations": [
-    "Мало производителей (1): расширить пул поставщиков.",
-    "Мониторить остатки еженедельно.",
-    "Пересмотреть нормативы страхового запаса.",
-    "Рассмотреть аналоги по ATC-группе как резерв.",
-    "Препарат давно на рынке (17.1 лет): проверить актуальность регистрации."
-  ]
-}
-```
-
-Ответ 404: {"detail": {"error": "not_found", "detail": "СМНН ... не найден", "code": 404}}
-
-TODO: добавить producers: list[str] в RiskResponse (полезно для UI).
+- `raw_data.drug_products` — исходные записи о лекарственных препаратах из ЕСКЛП.
+- `cleaned_data.drug_products_cleaned` — очищенные записи, используемые API и расчётом признаков.
+- `cleaned_data.drug_products_agg` — агрегированные характеристики препаратов по СМНН.
+- `synthetic_data.drug_sales_2` и `synthetic_data.drug_stock_2` — синтетические временные ряды продаж и остатков.
+- `synthetic_data.drug_features_2` — обучающая выборка ML-модели.
+- `features_layer.drug_features_historical` — актуальные предварительно рассчитанные признаки для работы FeatureBuilder.
+- `features_layer.drug_features_historical_archive` — архив предыдущих состояний Offline Feature Store.
 
 ---
 
+## Подготовка данных
 
-## 🤖 Модель ML
+Подготовка данных выполняется в Jupyter Notebook и SQL-запросах к PostgreSQL.
 
-### Тип задачи
-**Многоклассовая классификация** (обучение с учителем)
-3 класса риска: 0 — низкий, 1 — средний, 2 — высокий
+### Очистка и нормализация
 
-### Данные
-Источники:
-- raw_data (схема raw_data) — 5 таблиц из реестра ЕСКЛП (~1.9 млн записей в drug_products).
-- synthetic_data — сгенерированные продажи и остатки:
-   1) drug_sales — 184,128 строк (7,672 СМНН × 24 месяца).
-   2) drug_stock — 184,128 строк.
-   3) drug_features — финальный ML-датасет (7,672 × 47).
+В `notebooks/02_preprocessing.ipynb` выполняются операции над исходными данными ЕСКЛП:
 
-Что было сделано (EDA + preprocessing):
-- Отфильтровано actual = TRUE (604,349 строк).
-- Нормализованы производители (producer_canon), страны (country_groups), единицы (unit_canon).
-- Обработан code_atc (первый валидный, приведён к уровню 4, Unknown → Unkno).
-- Даты: аномалии отсечены, avg_age / min_age / max_age.
-- Агрегация по СМНН: 604,349 → 7,672 строк (сжатие 78.8×).
+- отбор актуальных записей;
+- анализ пропусков и дубликатов;
+- нормализация наименований производителей через `ref_data.producer_canon`;
+- нормализация стран и единиц измерения с использованием справочников;
+- обработка и разбор кодов ATC;
+- подготовка дополнительных признаков и полей, необходимых для дальнейшей агрегации.
 
-### Целевая переменная
-deficit_risk (int: 0/1/2) — вычислена из синтетической динамики:
+Результат сохраняется в `cleaned_data.drug_products_cleaned`.
 
-``` python 
-if days_of_stock < 7:                                 return 2  # высокий
-elif days_of_stock < 14 and sales_trend > 1.1:        return 1  # средний
-elif days_of_stock < 30:                              return 1  # средний
-else:                                                 return 0  # низкий
-```
-Распределение классов: 59.16% / 34.40% / 6.44%
+### Агрегация
 
+В `notebooks/03_agg_drug_products.ipynb` очищенные записи агрегируются по коду СМНН.
 
-### Признаки для модели
-Статические (26):
-- **Счётчики:** products_count, producers_count, trade_count, form_count, doze_count, reg_num_count, countries_count
-- **Флаги:** is_essential (ЖНВЛП), is_narcotic, has_combined_atc, has_russian_producer
-- **ATC:** atc_is_unknown, atc_substitutes_count, has_atc_substitutes, log_atc_substitutes_count
-- **Даты:** avg_age, min_age, max_age
-- **Логарифмы:** log_products_count, log_reg_num_count, log_trade_count, log_producers_count
-- **Отношения:** products_per_producer, log_products_per_producer, reg_num_per_producer, trade_per_producer
+Результат сохраняется в `cleaned_data.drug_products_agg`. Эта таблица содержит агрегированные характеристики, которые используются при построении признаков и обновлении Feature Store.
 
-Динамические (6):
-- sales_last_month, current_stock, sales_trend, stock_trend, avg_sales_3m, avg_stock_3m
+### Генерация синтетических данных
 
-Категориальные → OneHot (42):
-- atc_group_mode (15), country_group_mode (7), primary_unit_type (6), primary_unit_name (14)
+В `notebooks/04_synthetic_data_generation.ipynb` на основе агрегированных данных формируются синтетические временные ряды продаж и остатков.
 
-Прокси-признаки (удалены из honest-модели):
-- current_stock_days, stock_to_sales_ratio — детерминированно определяют target.
+Промежуточные данные сохраняются в Parquet-файлы, после чего загружаются в PostgreSQL:
 
+- `synthetic_data.drug_sales_2`;
+- `synthetic_data.drug_stock_2`;
+- `synthetic_data.drug_features_2`.
 
-### Обученные модели
-|Модель	|Признаки	|Recall кл.2	|Precision кл.2	|F1 кл.2	|Время|
-|---|---|---|---|---|---|
-|RF-full	|все 76	|1.0000	|0.9900	|0.9950	|0.80 сек|
-|XGB-full	|все 76	|0.9798	|0.9798	|0.9798	|0.99 сек|
-|RF-honest	|без 2 прокси	|0.9899	|0.7840	|0.8750	|0.77 сек|
-|⭐XGB-honest 	|без 2 прокси	|0.9596	|0.9896	|0.9744	|1.72 сек|
-
-Для деплоя выбран **XGB-honest**:
-- Не использует прямые прокси target.
-- Лучший баланс Precision/Recall.
-- Кросс-валидация (RF-full, 5-fold): Recall = 0.9949 ± 0.0062.
+`drug_features_2` используется как обучающая выборка и содержит целевую переменную `deficit_risk`.
 
 ---
 
+## Обучение модели
 
-## 🚀 Функциональные возможности
+Обучение выполняется в `notebooks/05_model_experiments_and_training.ipynb`.
 
-### Для пользователя
-1. **Поиск препарата** по названию с автодополнением
-2. **Получение прогноза** риска дефицита:
-   - Категория риска (низкий/средний/высокий)
-   - Вероятность риска (%)
-   - Дней до предполагаемого дефицита
-   - Текущие остатки и средние продажи
-3. **Рекомендации по действиям**:
-   - Сроки закупки
-   - Рекомендуемый объем
-   - Информация об аналогах
-4. **Детальная информация** о препарате:
-   - Производитель
-   - ЖНВЛП/не ЖНВЛП
-   - ATC-код
+### Подготовка выборки
 
-### Для администратора (не mvp-версия)
-- Мониторинг списка препаратов с риском
-- Экспорт отчетов (CSV)
-- Обновление данных
+1. Из `synthetic_data.drug_features_2` загружаются признаки и целевая переменная `deficit_risk`.
+2. Идентификаторы и целевая переменная исключаются из матрицы признаков.
+3. Данные разделяются на обучающую, валидационную и тестовую выборки.
+4. Категориальные признаки преобразуются с помощью `OneHotEncoder`.
+5. Для учёта дисбаланса классов используются веса наблюдений.
+
+### Модель
+
+В проекте используется `RandomForestClassifier` из `scikit-learn`.
+
+Модель решает задачу многоклассовой классификации и возвращает вероятности принадлежности объекта к каждому из трёх классов риска с помощью `predict_proba`.
+
+### Сохранение артефактов
+
+После обучения ноутбук сохраняет в каталоге `models/` три файла:
+
+| Файл | Назначение |
+|---|---|
+| `random_forest_v1.pkl` | Обученная модель Random Forest |
+| `onehot_encoder_v1.pkl` | Обученный OneHotEncoder |
+| `metadata_v1.json` | Версия модели, список признаков, классы, метрики и параметры обучения |
+
+Это **файловые ML-артефакты**, а не таблицы PostgreSQL.
+
+Для работы API все три файла должны присутствовать в `models/` на машине, где запускается приложение. Если обучение выполняется на другой машине, артефакты необходимо отдельно перенести на сервер.
 
 ---
 
+## Feature Store и обновление признаков
 
-## 📁 Структура проекта
+Feature Store разделён на два уровня.
 
-```
+### Offline Feature Store — PostgreSQL
+
+Offline Feature Store хранит предварительно рассчитанные признаки и историю предыдущих состояний.
+
+Основная таблица:
+
+`features_layer.drug_features_historical`
+
+Архив:
+
+`features_layer.drug_features_historical_archive`
+
+Ежедневное обновление выполняет `src/update_feature_store.py`.
+
+Скрипт:
+
+1. открывает транзакцию PostgreSQL;
+2. копирует текущее содержимое основной таблицы в архив;
+3. очищает основную таблицу;
+4. объединяет агрегированные статические признаки из `cleaned_data.drug_products_agg` с агрегированной динамикой из `synthetic_data.drug_sales_2` и `synthetic_data.drug_stock_2`;
+5. записывает актуальные строки в `features_layer.drug_features_historical`.
+
+Операции выполняются в одной транзакции: при ошибке изменения откатываются.
+
+### Online Feature Store — Redis
+
+Redis используется для быстрого получения готового вектора признаков по коду СМНН.
+
+Синхронизацию выполняет `src/sync_to_redis.py`.
+
+Скрипт:
+
+1. получает список СМНН из `features_layer.drug_features_historical`;
+2. инициализирует `FeatureBuilder`;
+3. для каждого СМНН строит полный вектор признаков;
+4. сохраняет признаки в Redis с TTL, заданным настройкой `REDIS_TTL`.
+
+Redis не заменяет PostgreSQL: это оперативный слой для ускорения доступа к признакам. Если признаков в кеше нет или Redis недоступен, `FeatureBuilder` может получить данные из PostgreSQL и построить признаки заново.
+
+### FeatureBuilder
+
+Компонент `app/core/feature_builder.py` отвечает за формирование входных признаков для модели.
+
+Он использует:
+
+- `features_layer.drug_features_historical` — предварительно рассчитанные статические агрегаты;
+- `cleaned_data.drug_products_cleaned` — очищенные записи для расчёта остальных статических и категориальных характеристик;
+- `cleaned_data.drug_products_agg` — агрегированные данные для ATC-характеристик;
+- `ref_data` — справочники стран и единиц измерения;
+- `synthetic_data.drug_sales_2` и `synthetic_data.drug_stock_2` — динамические признаки продаж и остатков;
+- обученный `onehot_encoder_v1.pkl` — кодирование категориальных признаков.
+
+Вектор признаков формируется в порядке, согласованном с метаданными обученной модели.
+
+---
+
+## Работа API
+
+Backend реализован на FastAPI. При старте приложения:
+
+1. создаётся подключение к PostgreSQL;
+2. инициализируется `FeatureBuilder`;
+3. загружается `OneHotEncoder` и метаданные;
+4. загружается обученная модель Random Forest;
+5. проверяется доступность компонентов.
+
+Если обязательные компоненты не могут быть инициализированы, приложение не должно переходить в рабочее состояние.
+
+### Основные эндпоинты
+
+| Метод и путь | Назначение |
+|---|---|
+| `GET /api/health` | Проверка состояния PostgreSQL, модели и FeatureBuilder |
+| `GET /api/search?q=...` | Поиск препаратов по торговому названию или МНН |
+| `GET /api/risk/{smnn_code}` | Получение прогноза риска для СМНН |
+| `GET /docs` | Swagger UI с документацией API |
+| `GET /` | Веб-интерфейс проекта |
+
+### Сценарий получения прогноза
+
+1. Пользователь вводит название препарата в веб-интерфейсе.
+2. Frontend отправляет запрос `GET /api/search`.
+3. Backend ищет совпадения в `cleaned_data.drug_products_cleaned`.
+4. Пользователь выбирает препарат из результатов поиска.
+5. Frontend отправляет `GET /api/risk/{smnn_code}`.
+6. `risk_service` получает справочную информацию о препарате и вызывает `FeatureBuilder`.
+7. `FeatureBuilder` сначала пытается получить признаки из Redis.
+8. При отсутствии кеша признаки формируются с использованием PostgreSQL.
+9. `OneHotEncoder` преобразует категориальные признаки.
+10. Random Forest выполняет `predict_proba`.
+11. Backend формирует ответ с классом риска, вероятностями, снимком ключевых признаков, информацией о производителях и рекомендациями.
+12. Результат возвращается frontend.
+
+Если для препарата отсутствуют данные о динамике продаж и остатков, API возвращает информацию о препарате и статические характеристики, но не формирует полноценный прогноз риска.
+
+---
+
+## Технологический стек
+
+| Категория | Технологии | Назначение |
+|---|---|---|
+| Язык | Python 3.10 | Основная логика проекта |
+| Обработка данных | pandas, NumPy | Очистка, преобразование и агрегация |
+| ML | scikit-learn | Random Forest, OneHotEncoder, метрики |
+| Дополнительные эксперименты | XGBoost, CatBoost | Сравнение моделей в ноутбуке |
+| Backend | FastAPI, Pydantic | REST API и валидация ответов |
+| База данных | PostgreSQL | Хранение исходных, подготовленных и агрегированных данных |
+| Кеш / Online Feature Store | Redis | Быстрый доступ к признакам |
+| Работа с БД | SQLAlchemy, psycopg2 | SQL-запросы и транзакции |
+| Артефакты | joblib | Сохранение и загрузка модели и энкодера |
+| Контейнеризация | Docker, Docker Compose | Запуск API и Redis |
+| Планировщик | cron | Регулярное обновление Offline и Online Feature Store |
+| Frontend | HTML, CSS, JavaScript | Пользовательский интерфейс |
+| Анализ данных | Jupyter Notebook, Matplotlib, Seaborn | Исследование и подготовка данных |
+
+---
+
+## Структура проекта
+
+```text
 drug-deficit-predictor/
+│
 ├── app/
-│   ├── config.py                 # Настройки из .env (pydantic-settings)
-│   ├── main.py                   # FastAPI-приложение + lifespan
 │   ├── core/
-│   │   ├── db.py                 # Engine, пул соединений, health
-│   │   ├── feature_builder.py    # 74 признака на лету
-│   │   └── model_loader.py       # Загрузка XGB-honest + OneHotEncoder
-│   ├── schemas/
-│   │   └── response.py           # Pydantic-модели ответов API
-│   ├── services/
-│   │   ├── search_service.py     # Поиск препаратов (ILIKE + пагинация)
-│   │   ├── risk_service.py       # Прогноз риска
-│   │   └── recommendation.py     # Генерация рекомендаций
+│   │   ├── db.py                 # Подключение и проверки PostgreSQL
+│   │   ├── feature_builder.py    # Формирование признаков
+│   │   ├── model_loader.py       # Загрузка модели и predict_proba
+│   │   └── redis_client.py       # Работа с Redis
+│   │
 │   ├── routers/
-│   │   ├── search.py             # GET /api/search
-│   │   └── risk.py               # GET /api/risk/{smnn_code}
-│   └── static/                   # UI (HTML/CSS/JS)
-│       ├── index.html
-│       ├── style.css
-│       └── app.js
-├── models/                       # Артефакты модели (gitignored)
-│   ├── xgboost_honest_v1.pkl
-│   ├── onehot_encoder_v1.pkl
-│   └── metadata_v1.json
-├── tests/                        # ⚠️ TODO: pytest (Шаг 14)
-├── .dockerignore
-├── .gitignore
+│   │   ├── search.py             # Эндпоинт поиска
+│   │   └── risk.py               # Эндпоинт прогноза
+│   │
+│   ├── services/
+│   │   ├── search_service.py     # Логика поиска
+│   │   ├── risk_service.py       # Логика расчёта риска
+│   │   └── recommendation.py     # Формирование рекомендаций
+│   │
+│   ├── schemas/
+│   │   └── response.py           # Pydantic-схемы ответов API
+│   │
+│   ├── static/
+│   │   ├── index.html            # Страница приложения
+│   │   ├── app.js                # Клиентская логика
+│   │   └── style.css             # Стили интерфейса
+│   │
+│   ├── config.py                 # Настройки приложения
+│   └── main.py                   # Точка входа FastAPI
+│
+├── notebooks/
+│   ├── 01_eda.ipynb
+│   ├── 02_preprocessing.ipynb
+│   ├── 03_agg_drug_products.ipynb
+│   ├── 04_synthetic_data_generation.ipynb
+│   └── 05_model_experiments_and_training.ipynb
+│
+├── src/
+│   ├── update_feature_store.py   # Обновление Offline Feature Store
+│   └── sync_to_redis.py          # Синхронизация признаков в Redis
+│
+├── models/
+│   ├── random_forest_v1.pkl      # Обученная модель
+│   ├── onehot_encoder_v1.pkl     # Обученный энкодер
+│   └── metadata_v1.json          # Метаданные модели
+│
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
 └── README.md
 ```
 
-### Схемы PostgreSQL:
-
-- raw_data — исходные данные ЕСКЛП (5 таблиц).
-- synthetic_data — сгенерированные продажи/остатки/признаки.
-- ref_data — справочники используемые для нормализации данных (producer_canon, country_groups, unit_canon).
-
---- 
-
-## ⚠️ Ограничения и известные проблемы
-
-### Важно!
-- Синтетические данные. drug_sales и drug_stock сгенерированы искусственно. Модель предсказывает паттерны генератора, а не реальный рынок. В production нужны реальные данные из аптечных сетей / дистрибьюторов.
-
-### 🔴 Критичные ошибки 
-- Утечка (data leakage) в модели. Даже XGB-honest (без current_stock_days и stock_to_sales_ratio) содержит косвенные прокси (current_stock, avg_stock_3m, sales_last_month) — по ним можно частично восстановить target. Метрики завышены относительно «честной» оценки.
-
-- scale_pos_weight не работает для мультикласса. В XGBoost scale_pos_weight применяется только к бинарной классификации. Для мультикласса нужен sample_weight при .fit() — сейчас не применён.
-
-- Early stopping на test. best_iteration выбирался по test-выборке — лёгкая утечка. Корректно — train/val split внутри train.
-
-### 🟡 Средние 
-- ⚠️ TODO (Redis): поиск limit=20 занимает ~30 секунд (20 карточек × 5 SQL). Планируется Redis-кеш прогнозов (TTL 1 час). Сейчас — компромисс: with_risk_preview=True для limit<=10 (медленно, но красиво).
-
-- ⚠️ TODO (производители в UI): в RiskResponse нет списка производителей. Планируется добавить producers: list[str].
-
-- ⚠️ TODO (топ-риски): дашборд /api/top-risks (Топ-N рискованных препаратов) отложен. Планируется Redis + APScheduler.
-
-- ⚠️ TODO (.env в Docker): сейчас config.py требует наличие .env — даже если переменные есть в os.environ. В Docker это приводит к монтированию .env как volume. Планируется fallback: если .env нет — читать из os.environ.
-
-### 🟢 Низкие (nice to have)
-- Sorting по релевантности: сейчас ORDER BY smnn_code — не по релевантности. Планируется ts_rank (PostgreSQL full-text search) или is_essential DESC.
-
-- HTTPS / Nginx: сейчас uvicorn слушает 8000 напрямую. В production — Nginx + Let's Encrypt.
-
-- Мониторинг: только /api/health. Планируется Prometheus + Grafana.
-
-- CI/CD: ручной docker compose up. Планируется GitHub Actions.
-
---- 
-
-
-### 📸 Скриншоты
-
-TODO: добавить скриншоты после финальной версии UI.
-
-Главная страница (поиск)
-
-Результаты поиска «ибупрофен»
-
-Модалка с прогнозом (риск + рекомендации)
+Файлы в `models/` создаются на этапе обучения и должны быть отдельно размещены на сервере. Они не копируются в Docker image: каталог `./models` подключается в контейнер как volume.
 
 ---
 
+## Запуск проекта
 
-## 📎 Ссылки и ресурсы
+### Предварительные требования
 
-- **Источник данных:** [Реестр НСИ Минздрава](https://nsi.rosminzdrav.ru/dictionaries)
-- **Репозиторий проекта:** [GitHub](https://github.com/GilArtem/drug-deficit-predictor)
-- **Документация FastAPI:** https://fastapi.tiangolo.com
-- **Документация scikit-learn:** https://scikit-learn.org
-- **Swagger UI** (локально): http://localhost:8000/docs
-- **XGBoost:** https://xgboost.readthedocs.io
-- **scikit-learn:** https://scikit-learn.org
+- Python 3.10+ для локальной разработки и выполнения ноутбуков;
+- Docker Engine и Docker Compose v2 для контейнерного запуска;
+- доступ к удалённой PostgreSQL;
+- подготовленные таблицы PostgreSQL, используемые приложением;
+- Redis (при контейнерном запуске создаётся Docker Compose);
+- три ML-артефакта в каталоге `models/`.
+
+### 1. Клонирование репозитория
+
+```bash
+git clone https://github.com/GilArtem/drug-deficit-predictor.git
+cd drug-deficit-predictor
+```
+
+### 2. Настройка окружения
+
+Создайте `.env` в корне проекта. Минимально необходимы параметры подключения к PostgreSQL:
+
+```dotenv
+#  APP
+DEBUG=false 
+LOG_LEVEL=INFO
+APP_NAME=Drug Deficit Predictor
+APP_VERSION=1.0.0
+
+# PostgreSQL 
+DB_HOST=<postgres-host>
+DB_PORT=<database-port>
+DB_NAME=<database-name>
+DB_USER=<database-user>
+DB_PASSWORD=<database-password>
+
+# POOL
+DB_POOL_SIZE=20
+DB_MAX_OVERFLOW=10
+DB_POOL_TIMEOUT=30
+DB_POOL_RECYCLE=1800
+
+# CORS
+CORS_ORIGINS=*
+
+# Redis (Online Feature Store)
+REDIS_HOST=redis 
+REDIS_PORT=6379   
+REDIS_DB=0
+REDIS_TTL=64800 
+```
+Не добавляйте `.env` с реальными паролями в Git. Используйте собственный файл окружения на каждой машине.
+
+### 3. Подготовка ML-артефактов
+
+Перед запуском API убедитесь, что в `models/` находятся:
+
+```text
+models/
+├── random_forest_v1.pkl
+├── onehot_encoder_v1.pkl
+└── metadata_v1.json
+```
+
+Если артефакты ещё не созданы, выполните соответствующий обучающий ноутбук `notebooks/05_model_experiments_and_training.ipynb` в настроенном окружении с доступом к PostgreSQL.
+
+Если ноутбук выполнялся на локальном компьютере, перенесите созданные файлы в `models/` на сервер.
+
+### 4. Запуск через Docker Compose
+
+```bash
+docker compose up -d --build
+```
+
+Проверить состояние контейнеров:
+
+```bash
+docker compose ps
+```
+
+Посмотреть логи API:
+
+```bash
+docker compose logs -f api
+```
+
+Посмотреть логи Redis:
+
+```bash
+docker compose logs -f redis
+```
+
+### 5. Проверка работы
+
+- Веб-интерфейс: `http://host:8000/`
+- Swagger UI: `http://host:8000/docs`
+- Health-check: `http://host:8000/api/health`
+
+Остановка:
+
+```bash
+docker compose down
+```
+
+### Локальный запуск без Docker
+
+Для разработки можно запустить API локально:
+
+```bash
+python -m venv .venv
+```
+
+Активация окружения:
+
+```bash
+# Linux / macOS
+source .venv/bin/activate
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+Установка зависимостей и запуск:
+
+```bash
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+При локальном запуске должны быть доступны PostgreSQL, Redis (если используется) и файлы модели в каталоге `models/`.
 
 ---
 
+## Регламентное обновление данных
+
+На сервере обновление выполняется системным `cron`.
+
+Текущие задания:
+
+```cron
+30 4 * * * cd /home/gilao/prjcts/drug_deficit_predictor && docker compose exec -T api python -m src.update_feature_store >> /home/gilao/prjcts/drug_deficit_predictor/logs/update_feature_store.log 2>&1
+
+0 6 * * * cd /home/gilao/prjcts/drug_deficit_predictor && docker compose exec -T api python -m src.sync_to_redis >> /home/gilao/prjcts/drug_deficit_predictor/logs/sync_redis.log 2>&1
+```
+
+| Время | Задача | Результат |
+|---|---|---|
+| 04:30 | `src.update_feature_store` | Обновление Offline Feature Store в PostgreSQL и сохранение предыдущего состояния в архив |
+| 06:00 | `src.sync_to_redis` | Построение векторов признаков и их запись в Redis |
+
+**Важно:** команды используют `docker compose exec`, поэтому контейнер `api` должен быть запущен к моменту выполнения заданий. Эти cron-задачи не запускают обучение модели и не пересоздают `.pkl`-артефакты.
+
+---
+
+## Ограничения и дальнейшее развитие
+
+1. **Синтетические данные.** Целевая переменная `deficit_risk` формируется на синтетических продажах и остатках. Метрики модели характеризуют качество на этой выборке и не доказывают качество прогноза на реальном рынке.
+2. **Реальные данные о продажах и остатках.** Для практического применения необходимо подключить достоверные оперативные данные и проверить переносимость модели на них.
+3. **Согласованность признаков.** Порядок, состав и число признаков при обучении должны полностью совпадать. Изменение `FeatureBuilder`, `OneHotEncoder` или обучающей выборки требует проверки совместимости артефактов.
+4. **Актуальность кеша.** После обновления Offline Feature Store необходимо выполнить синхронизацию Redis, чтобы API использовал актуальные признаки.
+5. **Отсутствие динамики.** Если для СМНН нет данных о продажах или остатках, API не рассчитывает полноценный класс риска и возвращает соответствующее пояснение.
+6. Интеграция систем мониторинга и визуализации (Grafana/Prometheus). Настройка дашбордов для отслеживания состояния API-слоя, метрик кэша (Redis) и распределения прогнозов модели в реальном времени.
+---
+
+## Ссылки
+
+- Репозиторий: https://github.com/GilArtem/drug-deficit-predictor/tree/master
+- ЕСКЛП / НСИ Минздрава России: https://nsi.rosminzdrav.ru/
+- FastAPI: https://fastapi.tiangolo.com/
+- PostgreSQL: https://www.postgresql.org/docs/
+- Redis: https://redis.io/docs/
+- scikit-learn: https://scikit-learn.org/stable/
 
 ## 👥 Создатель
 
 - **Разработчик:** Артем Гиль
 - **e-mail:** gilart97@gmail.com
 
----
-
-**Версия:** 1.0 (MVP)

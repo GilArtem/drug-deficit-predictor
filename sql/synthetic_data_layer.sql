@@ -49,7 +49,7 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_data.update_updated_at();
 -- ============================================================
 -- ТАБЛИЦА 3: Финальный ML-датасет (drug_features_2)
 -- ============================================================
-CREATE TABLE synthetic_data.drug_features_2_old (
+CREATE TABLE synthetic_data.drug_features_2 (
 	id SERIAL PRIMARY KEY,
 	smnn_code text NULL,
 	standard_inn text NULL,
